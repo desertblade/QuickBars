@@ -1,6 +1,7 @@
 package dev.trooped.tvquickbars.ui
 
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -37,6 +38,7 @@ import com.revenuecat.purchases.interfaces.PurchaseCallback
 import com.revenuecat.purchases.models.StoreProduct
 import com.revenuecat.purchases.models.StoreTransaction
 import dev.trooped.tvquickbars.data.CategoryItem
+import dev.trooped.tvquickbars.background.BackgroundHaConnectionManager
 import dev.trooped.tvquickbars.ha.ConnectionState
 import dev.trooped.tvquickbars.ha.HomeAssistantClient
 import dev.trooped.tvquickbars.ha.HomeAssistantListener
@@ -44,11 +46,13 @@ import dev.trooped.tvquickbars.ha.ValidationResult
 import dev.trooped.tvquickbars.persistence.AppPrefs
 import dev.trooped.tvquickbars.persistence.SecurePrefsManager
 import dev.trooped.tvquickbars.services.QuickBarService
+import dev.trooped.tvquickbars.services.NowPlayingListenerService
 import dev.trooped.tvquickbars.utils.DemoModeManager
 import dev.trooped.tvquickbars.utils.PermissionUtils
 import dev.trooped.tvquickbars.utils.PlusStatusManager
 import dev.trooped.tvquickbars.utils.TokenTransferHelper
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /**
  * SettingsFragment
@@ -188,9 +192,24 @@ class SettingsFragment : Fragment(), HomeAssistantListener {
 
         val persistentRow = view.findViewById<View>(R.id.persistent_conn_container)
         val persistentSwitch = view.findViewById<MaterialSwitch>(R.id.switch_persistent_connection)
+        val nowPlayingRow = view.findViewById<View>(R.id.now_playing_container)
+        val nowPlayingSwitch = view.findViewById<MaterialSwitch>(R.id.switch_now_playing)
 
         val enabled = AppPrefs.isPersistentConnectionEnabled(requireContext())
         persistentSwitch.isChecked = enabled
+        nowPlayingSwitch.isChecked = AppPrefs.isNowPlayingReportingEnabled(requireContext())
+
+        fun stopNowPlayingReporting() {
+            if (AppPrefs.isNowPlayingReportingEnabled(requireContext())) {
+                BackgroundHaConnectionManager.getClient()?.fireEvent(
+                    "quickbars_now_playing",
+                    JSONObject().put("state", "stopped")
+                )
+                AppPrefs.setNowPlayingReportingEnabled(requireContext(), false)
+                NowPlayingListenerService.requestRefresh(requireContext())
+            }
+            nowPlayingSwitch.isChecked = false
+        }
 
         fun applyPersistentChange(checked: Boolean) {
             if (DemoModeManager.isInDemoMode && checked) {
@@ -206,6 +225,10 @@ class SettingsFragment : Fragment(), HomeAssistantListener {
 
                 // Don't start the service in demo mode
                 return
+            }
+
+            if (!checked && AppPrefs.isNowPlayingReportingEnabled(requireContext())) {
+                stopNowPlayingReporting()
             }
 
             AppPrefs.setPersistentConnectionEnabled(requireContext(), checked)
@@ -229,6 +252,45 @@ class SettingsFragment : Fragment(), HomeAssistantListener {
         }
         persistentSwitch.setOnCheckedChangeListener { _, checked ->
             applyPersistentChange(checked)
+        }
+
+        fun openNotificationListenerSettings() {
+            try {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(
+                    requireContext(),
+                    "Open Android Settings and enable notification access for QuickBars.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+
+        fun applyNowPlayingChange(checked: Boolean) {
+            val ctx = requireContext()
+            if (DemoModeManager.isInDemoMode && checked) {
+                nowPlayingSwitch.isChecked = false
+                Toast.makeText(ctx, "Now Playing reporting is unavailable in demo mode.", Toast.LENGTH_LONG).show()
+                return
+            }
+
+            if (checked) {
+                // The media listener sends events through the existing persistent HA WebSocket.
+                if (!persistentSwitch.isChecked) persistentSwitch.isChecked = true
+                AppPrefs.setNowPlayingReportingEnabled(ctx, true)
+                NowPlayingListenerService.requestRefresh(ctx)
+                if (!hasNowPlayingNotificationAccess(ctx)) {
+                    openNotificationListenerSettings()
+                }
+            } else {
+                stopNowPlayingReporting()
+            }
+            updateUi()
+        }
+
+        nowPlayingRow.setOnClickListener { nowPlayingSwitch.toggle() }
+        nowPlayingSwitch.setOnCheckedChangeListener { _, checked ->
+            applyNowPlayingChange(checked)
         }
 
         overlayContainer.setOnClickListener {
@@ -506,6 +568,25 @@ class SettingsFragment : Fragment(), HomeAssistantListener {
             accessibilityStatusIcon.setImageResource(R.drawable.ic_permission_off)
             view?.findViewById<TextView>(R.id.accessibility_status_text)?.text = "Click to enable"
         }
+
+        val nowPlayingEnabled = AppPrefs.isNowPlayingReportingEnabled(requireContext())
+        view?.findViewById<MaterialSwitch>(R.id.switch_now_playing)?.isChecked = nowPlayingEnabled
+        val nowPlayingStatus = when {
+            !nowPlayingEnabled -> R.string.settings_description_now_playing_off
+            !hasNowPlayingNotificationAccess(requireContext()) ->
+                R.string.settings_description_now_playing_needs_access
+            else -> R.string.settings_description_now_playing_ready
+        }
+        view?.findViewById<TextView>(R.id.now_playing_status_text)?.setText(nowPlayingStatus)
+    }
+
+    private fun hasNowPlayingNotificationAccess(context: Context): Boolean {
+        val enabledListeners = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_NOTIFICATION_LISTENERS
+        ).orEmpty()
+        val expected = ComponentName(context, NowPlayingListenerService::class.java)
+        return enabledListeners.split(':').any { ComponentName.unflattenFromString(it) == expected }
     }
 
     override fun onResume() {

@@ -16,6 +16,7 @@ import dev.trooped.tvquickbars.receivers.BootCompletedReceiver
 object AppPrefs {
     private const val FILE = "app_prefs"
     private const val KEY_PERSISTENT_CONN = "pref_persistent_connection_enabled"
+    private const val KEY_NOW_PLAYING_REPORTING = "pref_now_playing_reporting_enabled"
     private const val KEY_FIRST_TIME_SETUP = "pref_first_time_setup_in_progress"
     private const val KEY_LAST_SEEN_VERSION = "pref_last_seen_version"
     private const val KEY_SHOW_TOAST_ON_ENTITY_TRIGGER = "pref_show_toast_on_entity_trigger"
@@ -33,6 +34,16 @@ object AppPrefs {
 
     fun hasPersistentConnectionFlag(ctx: Context): Boolean =
         ctx.getSharedPreferences(FILE, MODE_PRIVATE).contains(KEY_PERSISTENT_CONN)
+
+    fun isNowPlayingReportingEnabled(ctx: Context): Boolean =
+        ctx.getSharedPreferences(FILE, MODE_PRIVATE)
+            .getBoolean(KEY_NOW_PLAYING_REPORTING, false)
+
+    fun setNowPlayingReportingEnabled(ctx: Context, enabled: Boolean) {
+        ctx.getSharedPreferences(FILE, MODE_PRIVATE).edit {
+            putBoolean(KEY_NOW_PLAYING_REPORTING, enabled)
+        }
+    }
 
 
     fun isFirstTimeSetupInProgress(ctx: Context): Boolean =

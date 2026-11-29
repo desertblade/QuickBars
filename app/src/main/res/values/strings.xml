@@ -98,6 +98,11 @@
     <string name="settings_button_update_url">Update URL</string>
     <string name="settings_button_update_token">Update Access Token</string>
     <string name="settings_button_test_connection">Test Connection</string>
+    <string name="settings_label_now_playing">Report Now Playing to Home Assistant</string>
+    <string name="settings_description_now_playing_off">Off</string>
+    <string name="settings_description_now_playing_needs_access">Turned on. Grant notification access to read media sessions.</string>
+    <string name="settings_description_now_playing_ready">Turned on. Sends media metadata to Home Assistant events.</string>
+    <string name="now_playing_listener_label">QuickBars media session reporting</string>
     <string name="settings_section_permissions">Permissions</string>
     <string name="settings_label_overlay_permission">Display over other apps</string>
     <string name="settings_description_overlay_permission">Required for quick bars</string>
