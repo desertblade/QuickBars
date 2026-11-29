@@ -1,8 +1,9 @@
 # Now Playing reporting
 
-QuickBars can report the active Android media session to Home Assistant as an event. This is useful
-when a streaming app publishes its title and playback state to Android. Apps that do not publish
-media-session metadata cannot be reported by this feature.
+QuickBars can report the active Android media session to Home Assistant as a `quickbars_now_playing`
+event. This is useful when a streaming app publishes its title, playback state, and artwork to
+Android. If an active session has no usable artwork, QuickBars falls back to the owning app's icon.
+Apps that do not expose an active Android media session cannot be reported.
 
 ## Enable it
 
@@ -14,10 +15,9 @@ QuickBars and return to the app. Reporting remains off unless you enable this se
 Notification access lets the listener read active media sessions. QuickBars does not forward
 notification text or notification contents. You can turn reporting off in QuickBars at any time.
 
-## Event
+## Event data
 
-QuickBars fires the `quickbars_now_playing` event on Home Assistant's event bus when playback state
-or media metadata changes, and when playback stops. The event data can contain:
+The event data can contain:
 
 | Field | Meaning |
 |---|---|
@@ -31,15 +31,39 @@ or media metadata changes, and when playback stops. The event data can contain:
 | `media_album_artist` | Album artist metadata, when supplied |
 | `media_id` | Media-session ID, when supplied |
 | `media_duration` | Duration in seconds, when supplied |
+| `media_position` | Estimated current position in seconds, when supplied |
 | `media_series_title`, `media_season`, `media_episode` | Series metadata, when supplied |
+| `media_artwork_base64` | Resized media artwork, or the provider app icon as fallback |
+| `media_artwork_content_type` | `image/jpeg` for media artwork, `image/png` for the app icon |
+| `media_artwork_hash` | SHA-256 digest so consumers can ignore unchanged artwork |
 
-Fields that Android does not provide are omitted. A stopped event can retain the last media fields so
-an automation can choose whether to clear or keep them.
+QuickBars prefers Android's display icon or media artwork. If the app provides no readable image,
+QuickBars sends that app's launcher icon. Artwork is limited to 512 pixels on its longest side and
+384 KiB before Base64 encoding. Position is estimated from the session's last position update and
+playback speed. It is included when QuickBars emits an event; it does not update continuously between
+events. Fields Android does not provide are omitted. A stopped event can retain the last media fields
+and artwork.
 
-## Use it in an automation
+## Show the artwork in Home Assistant
 
-The event is not itself a `media_player` entity. To put the title on a dashboard, create a Text
-helper such as `input_text.tv_now_playing`, then use an automation like this:
+The event remains the source for automations and metadata. A small Home Assistant image integration
+in `custom_components/quickbars_now_playing` exposes the latest image as an `image` entity; it does
+not create a `media_player`.
+
+1. Copy `custom_components/quickbars_now_playing` into your Home Assistant configuration's
+   `custom_components` directory, creating that directory if needed.
+2. Restart Home Assistant.
+3. Go to **Settings → Devices & services → Add integration**, then add **QuickBars Now Playing**.
+4. Add a Picture Entity card for `image.quickbars_now_playing_artwork`.
+
+The image entity keeps the latest image in memory. If Home Assistant restarts while reporting is
+enabled, QuickBars sends the current session again after reconnecting. If you install the integration
+while playback is already running, start or pause playback once to send a fresh event.
+
+## Use metadata in an automation
+
+To put the title on a dashboard, create a Text helper such as `input_text.tv_now_playing`, then use an
+automation like this:
 
 ```yaml
 alias: Update TV now playing text
@@ -61,6 +85,5 @@ mode: queued
 ```
 
 For troubleshooting, open **Developer Tools → Events**, listen for `quickbars_now_playing`, and
-start playback in an app. The event only includes metadata that the app exposes through Android's
-media-session API. A Home Assistant integration that creates a full `media_player` entity would be
-a separate project.
+start playback in an app. The event only includes metadata and artwork that the app exposes through
+Android's media-session API.

@@ -73,7 +73,7 @@ It provides a fast, dynamic overlay that works over any app on your TV, ensuring
 - **Real-time Updates**: Local connection via Home Assistant WebSocket API.
 - **Camera PiPs**: Camera PiP overlay for live viewing while you're watching TV.
 - **Rich Notifications**: TV-optimized alerts with images and action buttons.
-- **Now Playing Events**: Optionally send Android media-session metadata to Home Assistant. See [Now Playing reporting](docs/now-playing.md).
+- **Now Playing Events**: Optionally send Android media-session metadata and artwork to Home Assistant. See [Now Playing reporting](docs/now-playing.md).
 
 For a full feature breakdown and user guides, visit the [Official Website](https://quickbars.app/).
 

@@ -583,7 +583,7 @@ class SettingsFragment : Fragment(), HomeAssistantListener {
     private fun hasNowPlayingNotificationAccess(context: Context): Boolean {
         val enabledListeners = Settings.Secure.getString(
             context.contentResolver,
-            Settings.Secure.ENABLED_NOTIFICATION_LISTENERS
+            "enabled_notification_listeners"
         ).orEmpty()
         val expected = ComponentName(context, NowPlayingListenerService::class.java)
         return enabledListeners.split(':').any { ComponentName.unflattenFromString(it) == expected }

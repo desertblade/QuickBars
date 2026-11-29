@@ -5,13 +5,19 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
+import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
 import dev.trooped.tvquickbars.background.BackgroundHaConnectionManager
@@ -25,7 +31,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
 
 /** Reads active Android media sessions and forwards their metadata to Home Assistant. */
 class NowPlayingListenerService : NotificationListenerService() {
@@ -33,6 +42,8 @@ class NowPlayingListenerService : NotificationListenerService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var connectionJob: Job? = null
+    private var artworkJob: Job? = null
+    private var snapshotRevision = 0L
     private var sessionManager: MediaSessionManager? = null
     private var listenerRegistered = false
     private var receiverRegistered = false
@@ -70,6 +81,9 @@ class NowPlayingListenerService : NotificationListenerService() {
 
     private fun syncReportingState() {
         if (!AppPrefs.isNowPlayingReportingEnabled(this)) {
+            snapshotRevision++
+            artworkJob?.cancel()
+            artworkJob = null
             removeSessionListener()
             connectionJob?.cancel()
             connectionJob = null
@@ -108,6 +122,9 @@ class NowPlayingListenerService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        snapshotRevision++
+        artworkJob?.cancel()
+        artworkJob = null
         if (AppPrefs.isNowPlayingReportingEnabled(this)) {
             val stopped = (latestSnapshot ?: MediaSnapshot(state = STATE_STOPPED))
                 .copy(state = STATE_STOPPED)
@@ -120,6 +137,9 @@ class NowPlayingListenerService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        snapshotRevision++
+        artworkJob?.cancel()
+        artworkJob = null
         removeSessionListener()
         if (receiverRegistered) {
             unregisterReceiver(refreshReceiver)
@@ -188,6 +208,7 @@ class NowPlayingListenerService : NotificationListenerService() {
 
     private fun refreshSelectedSession() {
         if (!AppPrefs.isNowPlayingReportingEnabled(this)) return
+        val revision = ++snapshotRevision
 
         val selected = controllers.firstOrNull { controller ->
             val state = controller.playbackState?.state
@@ -198,36 +219,202 @@ class NowPlayingListenerService : NotificationListenerService() {
         }
 
         if (selected == null) {
+            artworkJob?.cancel()
+            artworkJob = null
             val stopped = (latestSnapshot ?: MediaSnapshot(state = STATE_STOPPED))
                 .copy(state = STATE_STOPPED)
             sendSnapshot(stopped)
             return
         }
 
-        val state = selected.playbackState?.state ?: return
+        val playbackState = selected.playbackState
+        if (playbackState == null) {
+            artworkJob?.cancel()
+            artworkJob = null
+            return
+        }
+        val state = playbackState.state
         val metadata = selected.metadata
         val packageName = selected.packageName
-        val snapshot = MediaSnapshot(
-            state = when (state) {
-                android.media.session.PlaybackState.STATE_BUFFERING,
-                android.media.session.PlaybackState.STATE_CONNECTING -> "buffering"
-                android.media.session.PlaybackState.STATE_PAUSED -> "paused"
-                else -> "playing"
-            },
-            appPackage = packageName,
-            appName = packageName?.let(::getApplicationLabel),
-            title = metadata?.let(::getTitle),
-            subtitle = metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE).cleanOrNull(),
-            artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST).cleanOrNull(),
-            albumName = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM).cleanOrNull(),
-            albumArtist = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST).cleanOrNull(),
-            mediaId = metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID).cleanOrNull(),
-            durationSeconds = metadata?.longValue(MediaMetadata.METADATA_KEY_DURATION)?.div(1000L),
-            seriesTitle = metadata?.getString(METADATA_KEY_SERIES_TITLE).cleanOrNull(),
-            season = metadata?.longValue(METADATA_KEY_SEASON_NUMBER),
-            episode = metadata?.longValue(METADATA_KEY_EPISODE_NUMBER)
+        val durationMillis = metadata?.longValue(MediaMetadata.METADATA_KEY_DURATION)
+        artworkJob?.cancel()
+        artworkJob = serviceScope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                MediaSnapshot(
+                    state = when (state) {
+                        android.media.session.PlaybackState.STATE_BUFFERING,
+                        android.media.session.PlaybackState.STATE_CONNECTING -> "buffering"
+                        android.media.session.PlaybackState.STATE_PAUSED -> "paused"
+                        else -> "playing"
+                    },
+                    appPackage = packageName,
+                    appName = packageName?.let(::getApplicationLabel),
+                    title = metadata?.let(::getTitle),
+                    subtitle = metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE).cleanOrNull(),
+                    artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST).cleanOrNull(),
+                    albumName = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM).cleanOrNull(),
+                    albumArtist = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST).cleanOrNull(),
+                    mediaId = metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID).cleanOrNull(),
+                    durationSeconds = durationMillis?.div(1000L),
+                    positionSeconds = currentPositionMillis(playbackState, durationMillis)
+                        ?.div(1000L),
+                    seriesTitle = metadata?.getString(METADATA_KEY_SERIES_TITLE).cleanOrNull(),
+                    season = metadata?.longValue(METADATA_KEY_SEASON_NUMBER),
+                    episode = metadata?.longValue(METADATA_KEY_EPISODE_NUMBER),
+                    artwork = getArtwork(metadata, packageName)
+                )
+            }
+            if (revision == snapshotRevision) sendSnapshot(snapshot)
+        }
+    }
+
+    private fun getArtwork(metadata: MediaMetadata?, packageName: String?): ArtworkPayload? {
+        if (metadata != null) {
+            val artworkUris = listOf(
+                MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI,
+                MediaMetadata.METADATA_KEY_ART_URI,
+                MediaMetadata.METADATA_KEY_ALBUM_ART_URI
+            )
+            artworkUris.forEach { key ->
+                val uri = metadata.getString(key).cleanOrNull() ?: return@forEach
+                loadBitmapFromUri(uri)?.let { bitmap ->
+                    encodeArtwork(bitmap, isProviderIcon = false)?.let { return it }
+                }
+            }
+
+            val bitmapKeys = listOf(
+                MediaMetadata.METADATA_KEY_DISPLAY_ICON,
+                MediaMetadata.METADATA_KEY_ART,
+                MediaMetadata.METADATA_KEY_ALBUM_ART
+            )
+            bitmapKeys.forEach { key ->
+                runCatching { metadata.getBitmap(key) }.getOrNull()?.let { bitmap ->
+                    encodeArtwork(bitmap, isProviderIcon = false)?.let { return it }
+                }
+            }
+        }
+
+        return packageName?.let(::getProviderIcon)
+            ?.let { encodeArtwork(it, isProviderIcon = true) }
+    }
+
+    private fun currentPositionMillis(
+        playbackState: android.media.session.PlaybackState,
+        durationMillis: Long?
+    ): Long? {
+        val position = playbackState.position
+        if (position < 0L) return null
+
+        val advancesPosition = playbackState.state in setOf(
+            android.media.session.PlaybackState.STATE_PLAYING,
+            android.media.session.PlaybackState.STATE_FAST_FORWARDING,
+            android.media.session.PlaybackState.STATE_REWINDING
         )
-        sendSnapshot(snapshot)
+        val lastUpdateTime = playbackState.lastPositionUpdateTime
+        val speed = playbackState.playbackSpeed
+        val currentPosition = if (
+            advancesPosition && lastUpdateTime > 0L && speed.isFinite()
+        ) {
+            val elapsedMillis = (SystemClock.elapsedRealtime() - lastUpdateTime).coerceAtLeast(0L)
+            (position.toDouble() + elapsedMillis.toDouble() * speed).toLong()
+        } else {
+            position
+        }
+        val nonNegativePosition = currentPosition.coerceAtLeast(0L)
+        return durationMillis?.takeIf { it > 0L }
+            ?.let { nonNegativePosition.coerceAtMost(it) }
+            ?: nonNegativePosition
+    }
+
+    private fun loadBitmapFromUri(rawUri: String): Bitmap? {
+        return try {
+            val uri = Uri.parse(rawUri)
+            if (uri.scheme !in setOf("content", "file", "android.resource")) return null
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            val boundsStream = contentResolver.openInputStream(uri) ?: return null
+            boundsStream.use { input -> BitmapFactory.decodeStream(input, null, bounds) }
+
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sampleSize = 1
+            while (maxOf(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > MAX_IMAGE_DIMENSION) {
+                sampleSize *= 2
+            }
+            val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            contentResolver.openInputStream(uri)?.use { input ->
+                BitmapFactory.decodeStream(input, null, options)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun getProviderIcon(packageName: String): Bitmap? = try {
+        val drawable = packageManager.getApplicationIcon(packageName)
+        Bitmap.createBitmap(
+            MAX_IMAGE_DIMENSION,
+            MAX_IMAGE_DIMENSION,
+            Bitmap.Config.ARGB_8888
+        ).also { bitmap ->
+            drawable.setBounds(0, 0, bitmap.width, bitmap.height)
+            drawable.draw(Canvas(bitmap))
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun encodeArtwork(bitmap: Bitmap, isProviderIcon: Boolean): ArtworkPayload? {
+        return try {
+            val source = if (bitmap.config == Bitmap.Config.HARDWARE) {
+                bitmap.copy(Bitmap.Config.ARGB_8888, false)
+            } else {
+                bitmap
+            }
+
+            if (source == null) {
+                null
+            } else {
+                var targetDimension = MAX_IMAGE_DIMENSION
+                var result: ArtworkPayload? = null
+                while (targetDimension >= MIN_IMAGE_DIMENSION && result == null) {
+                    val scaled = scaleToFit(source, targetDimension)
+                    val output = ByteArrayOutputStream()
+                    val contentType = if (isProviderIcon) "image/png" else "image/jpeg"
+                    val compressed = if (isProviderIcon) {
+                        scaled.compress(Bitmap.CompressFormat.PNG, 100, output)
+                    } else {
+                        val quality = if (targetDimension == MAX_IMAGE_DIMENSION) 82 else 72
+                        scaled.compress(Bitmap.CompressFormat.JPEG, quality, output)
+                    }
+
+                    val bytes = output.toByteArray()
+                    if (compressed && bytes.size <= MAX_ARTWORK_BYTES) {
+                        val hash = MessageDigest.getInstance("SHA-256")
+                            .digest(bytes)
+                            .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+                        result = ArtworkPayload(
+                            base64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
+                            contentType = contentType,
+                            hash = hash
+                        )
+                    } else {
+                        targetDimension /= 2
+                    }
+                }
+                result
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun scaleToFit(bitmap: Bitmap, maxDimension: Int): Bitmap {
+        val longestSide = maxOf(bitmap.width, bitmap.height)
+        if (longestSide <= maxDimension) return bitmap
+        val scale = maxDimension.toFloat() / longestSide
+        val width = (bitmap.width * scale).toInt().coerceAtLeast(1)
+        val height = (bitmap.height * scale).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bitmap, width, height, true)
     }
 
     private fun getApplicationLabel(packageName: String): String? = try {
@@ -284,9 +471,11 @@ class NowPlayingListenerService : NotificationListenerService() {
         val albumArtist: String? = null,
         val mediaId: String? = null,
         val durationSeconds: Long? = null,
+        val positionSeconds: Long? = null,
         val seriesTitle: String? = null,
         val season: Long? = null,
-        val episode: Long? = null
+        val episode: Long? = null,
+        val artwork: ArtworkPayload? = null
     ) {
         fun toEventData(): JSONObject = JSONObject().apply {
             put("state", state)
@@ -299,9 +488,13 @@ class NowPlayingListenerService : NotificationListenerService() {
             putOptional("media_album_artist", albumArtist)
             putOptional("media_id", mediaId)
             putOptional("media_duration", durationSeconds)
+            putOptional("media_position", positionSeconds)
             putOptional("media_series_title", seriesTitle)
             putOptional("media_season", season)
             putOptional("media_episode", episode)
+            putOptional("media_artwork_base64", artwork?.base64)
+            putOptional("media_artwork_content_type", artwork?.contentType)
+            putOptional("media_artwork_hash", artwork?.hash)
         }
 
         private fun JSONObject.putOptional(key: String, value: Any?) {
@@ -309,12 +502,21 @@ class NowPlayingListenerService : NotificationListenerService() {
         }
     }
 
+    private data class ArtworkPayload(
+        val base64: String,
+        val contentType: String,
+        val hash: String
+    )
+
     companion object {
         private const val TAG = "NowPlayingListener"
         private const val EVENT_TYPE = "quickbars_now_playing"
         private const val ACTION_REFRESH_MEDIA_SESSIONS =
             "dev.trooped.tvquickbars.action.REFRESH_MEDIA_SESSIONS"
         private const val STATE_STOPPED = "stopped"
+        private const val MAX_IMAGE_DIMENSION = 512
+        private const val MIN_IMAGE_DIMENSION = 128
+        private const val MAX_ARTWORK_BYTES = 384 * 1024
         private const val METADATA_KEY_SERIES_TITLE = "android.media.metadata.SERIES_TITLE"
         private const val METADATA_KEY_SEASON_NUMBER = "android.media.metadata.SEASON_NUMBER"
         private const val METADATA_KEY_EPISODE_NUMBER = "android.media.metadata.EPISODE_NUMBER"
