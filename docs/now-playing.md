@@ -44,17 +44,31 @@ playback speed. It is included when QuickBars emits an event; it does not update
 events. Fields Android does not provide are omitted. A stopped event can retain the last media fields
 and artwork.
 
-## Show the artwork in Home Assistant
+## Install the Home Assistant integration
 
-The event remains the source for automations and metadata. A small Home Assistant image integration
-in `custom_components/quickbars_now_playing` exposes the latest image as an `image` entity; it does
-not create a `media_player`.
+The event remains the source for automations and metadata. The QuickBars Now Playing integration
+exposes the latest image as an `image` entity; it does not create a `media_player`.
 
-1. Copy `custom_components/quickbars_now_playing` into your Home Assistant configuration's
-   `custom_components` directory, creating that directory if needed.
-2. Restart Home Assistant.
-3. Go to **Settings → Devices & services → Add integration**, then add **QuickBars Now Playing**.
-4. Add a Picture Entity card for `image.quickbars_now_playing_artwork`.
+### Install with HACS
+
+The QuickBars GitHub repository can be added to HACS as a custom integration repository:
+
+1. In HACS, open the menu and select **Custom repositories**.
+2. Add `https://github.com/desertblade/QuickBars` and select **Integration** as the category.
+3. Find **QuickBars Now Playing** in HACS and download it.
+4. Restart Home Assistant.
+5. Go to **Settings → Devices & services → Add integration**, then add **QuickBars Now Playing**.
+
+HACS reads the integration from the repository's default branch. The repository must be public and
+the HACS support files must be committed and pushed to GitHub before Home Assistant can install them.
+
+### Install manually
+
+Copy `custom_components/quickbars_now_playing` into your Home Assistant configuration's
+`custom_components` directory, restart Home Assistant, then add **QuickBars Now Playing** from
+**Settings → Devices & services → Add integration**.
+
+After setup, add a Picture Entity card for `image.quickbars_now_playing_artwork`.
 
 The image entity keeps the latest image in memory. If Home Assistant restarts while reporting is
 enabled, QuickBars sends the current session again after reconnecting. If you install the integration

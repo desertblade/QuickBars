@@ -1,10 +1,11 @@
 {
   "domain": "quickbars_now_playing",
   "name": "QuickBars Now Playing",
-  "codeowners": [],
+  "codeowners": ["@desertblade"],
   "config_flow": true,
-  "documentation": "https://github.com/desertblade/QuickBars",
+  "documentation": "https://github.com/desertblade/QuickBars/blob/main/docs/now-playing.md",
   "integration_type": "service",
+  "issue_tracker": "https://github.com/desertblade/QuickBars/issues",
   "iot_class": "local_push",
   "version": "1.0.0"
 }
