@@ -40,9 +40,9 @@ The event data can contain:
 QuickBars prefers Android's display icon or media artwork. If the app provides no readable image,
 QuickBars sends that app's launcher icon. Artwork is limited to 512 pixels on its longest side and
 384 KiB before Base64 encoding. Position is estimated from the session's last position update and
-playback speed. It is included when QuickBars emits an event; it does not update continuously between
-events. Fields Android does not provide are omitted. A stopped event can retain the last media fields
-and artwork.
+playback speed. While playback is moving, QuickBars emits a position update every 10 seconds; these
+timer events omit the artwork bytes. Fields Android does not provide are omitted. A stopped event
+can retain the last media fields and artwork.
 
 ## Install the Home Assistant integration
 

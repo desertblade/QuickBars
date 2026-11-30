@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -43,6 +44,7 @@ class NowPlayingListenerService : NotificationListenerService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var connectionJob: Job? = null
     private var artworkJob: Job? = null
+    private var positionJob: Job? = null
     private var snapshotRevision = 0L
     private var sessionManager: MediaSessionManager? = null
     private var listenerRegistered = false
@@ -84,6 +86,8 @@ class NowPlayingListenerService : NotificationListenerService() {
             snapshotRevision++
             artworkJob?.cancel()
             artworkJob = null
+            positionJob?.cancel()
+            positionJob = null
             removeSessionListener()
             connectionJob?.cancel()
             connectionJob = null
@@ -125,6 +129,8 @@ class NowPlayingListenerService : NotificationListenerService() {
         snapshotRevision++
         artworkJob?.cancel()
         artworkJob = null
+        positionJob?.cancel()
+        positionJob = null
         if (AppPrefs.isNowPlayingReportingEnabled(this)) {
             val stopped = (latestSnapshot ?: MediaSnapshot(state = STATE_STOPPED))
                 .copy(state = STATE_STOPPED)
@@ -140,6 +146,8 @@ class NowPlayingListenerService : NotificationListenerService() {
         snapshotRevision++
         artworkJob?.cancel()
         artworkJob = null
+        positionJob?.cancel()
+        positionJob = null
         removeSessionListener()
         if (receiverRegistered) {
             unregisterReceiver(refreshReceiver)
@@ -209,6 +217,8 @@ class NowPlayingListenerService : NotificationListenerService() {
     private fun refreshSelectedSession() {
         if (!AppPrefs.isNowPlayingReportingEnabled(this)) return
         val revision = ++snapshotRevision
+        positionJob?.cancel()
+        positionJob = null
 
         val selected = controllers.firstOrNull { controller ->
             val state = controller.playbackState?.state
@@ -264,7 +274,39 @@ class NowPlayingListenerService : NotificationListenerService() {
                     artwork = getArtwork(metadata, packageName)
                 )
             }
-            if (revision == snapshotRevision) sendSnapshot(snapshot)
+            if (revision == snapshotRevision) {
+                sendSnapshot(snapshot)
+                if (state in POSITION_ADVANCING_STATES) {
+                    startPositionUpdates(selected)
+                }
+            }
+        }
+    }
+
+    private fun startPositionUpdates(controller: MediaController) {
+        positionJob?.cancel()
+        positionJob = serviceScope.launch {
+            while (true) {
+                delay(POSITION_UPDATE_INTERVAL_MS)
+                if (!AppPrefs.isNowPlayingReportingEnabled(this@NowPlayingListenerService)) break
+
+                val playbackState = controller.playbackState ?: break
+                if (playbackState.state !in POSITION_ADVANCING_STATES) break
+
+                val snapshot = latestSnapshot ?: continue
+                val durationMillis = controller.metadata
+                    ?.longValue(MediaMetadata.METADATA_KEY_DURATION)
+                val positionSeconds = currentPositionMillis(playbackState, durationMillis)
+                    ?.div(1000L) ?: continue
+                sendSnapshot(
+                    snapshot.copy(
+                        durationSeconds = durationMillis?.div(1000L) ?: snapshot.durationSeconds,
+                        positionSeconds = positionSeconds
+                    ),
+                    includeArtwork = false
+                )
+            }
+            positionJob = null
         }
     }
 
@@ -429,13 +471,17 @@ class NowPlayingListenerService : NotificationListenerService() {
             ?: metadata.getString(MediaMetadata.METADATA_KEY_TITLE).cleanOrNull()
             ?: metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION).cleanOrNull()
 
-    private fun sendSnapshot(snapshot: MediaSnapshot, force: Boolean = false) {
+    private fun sendSnapshot(
+        snapshot: MediaSnapshot,
+        force: Boolean = false,
+        includeArtwork: Boolean = true
+    ) {
         if (!AppPrefs.isNowPlayingReportingEnabled(this)) return
         latestSnapshot = snapshot
         if (!force && snapshot == lastSentSnapshot) return
 
         val client = BackgroundHaConnectionManager.getClient() ?: return
-        if (client.fireEvent(EVENT_TYPE, snapshot.toEventData())) {
+        if (client.fireEvent(EVENT_TYPE, snapshot.toEventData(includeArtwork))) {
             lastSentSnapshot = snapshot
         }
     }
@@ -477,7 +523,7 @@ class NowPlayingListenerService : NotificationListenerService() {
         val episode: Long? = null,
         val artwork: ArtworkPayload? = null
     ) {
-        fun toEventData(): JSONObject = JSONObject().apply {
+        fun toEventData(includeArtwork: Boolean = true): JSONObject = JSONObject().apply {
             put("state", state)
             putOptional("app_package", appPackage)
             putOptional("app_name", appName)
@@ -492,9 +538,11 @@ class NowPlayingListenerService : NotificationListenerService() {
             putOptional("media_series_title", seriesTitle)
             putOptional("media_season", season)
             putOptional("media_episode", episode)
-            putOptional("media_artwork_base64", artwork?.base64)
-            putOptional("media_artwork_content_type", artwork?.contentType)
-            putOptional("media_artwork_hash", artwork?.hash)
+            if (includeArtwork) {
+                putOptional("media_artwork_base64", artwork?.base64)
+                putOptional("media_artwork_content_type", artwork?.contentType)
+                putOptional("media_artwork_hash", artwork?.hash)
+            }
         }
 
         private fun JSONObject.putOptional(key: String, value: Any?) {
@@ -517,9 +565,16 @@ class NowPlayingListenerService : NotificationListenerService() {
         private const val MAX_IMAGE_DIMENSION = 512
         private const val MIN_IMAGE_DIMENSION = 128
         private const val MAX_ARTWORK_BYTES = 384 * 1024
+        private const val POSITION_UPDATE_INTERVAL_MS = 10_000L
         private const val METADATA_KEY_SERIES_TITLE = "android.media.metadata.SERIES_TITLE"
         private const val METADATA_KEY_SEASON_NUMBER = "android.media.metadata.SEASON_NUMBER"
         private const val METADATA_KEY_EPISODE_NUMBER = "android.media.metadata.EPISODE_NUMBER"
+
+        private val POSITION_ADVANCING_STATES = setOf(
+            android.media.session.PlaybackState.STATE_PLAYING,
+            android.media.session.PlaybackState.STATE_FAST_FORWARDING,
+            android.media.session.PlaybackState.STATE_REWINDING
+        )
 
         private val ACTIVE_PLAYBACK_STATES = setOf(
             android.media.session.PlaybackState.STATE_PLAYING,
