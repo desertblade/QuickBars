@@ -55,6 +55,10 @@ details, duration, position, app name, and artwork. It offers the play, pause, s
 controls that the active Android media session reports it supports. The separate image entity
 remains available for dashboard cards and automations.
 
+Stop is offered whenever a media session is active, even if the streaming app does not list Stop
+in its Android session actions. QuickBars still sends Android's stop command; an app that does not
+handle it may ignore the request.
+
 ### Install with HACS
 
 The QuickBars GitHub repository can be added to HACS as a custom integration repository:

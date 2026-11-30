@@ -393,13 +393,13 @@ class NowPlayingListenerService : NotificationListenerService() {
                 android.media.session.PlaybackState.ACTION_PLAY_PAUSE
             "pause" -> android.media.session.PlaybackState.ACTION_PAUSE or
                 android.media.session.PlaybackState.ACTION_PLAY_PAUSE
-            "stop" -> android.media.session.PlaybackState.ACTION_STOP
+            "stop" -> 0L
             "next" -> android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT
             "previous" -> android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS
             "seek" -> android.media.session.PlaybackState.ACTION_SEEK_TO
             else -> return
         }
-        if (actions and requiredAction == 0L) {
+        if (requiredAction != 0L && actions and requiredAction == 0L) {
             Log.w(TAG, "Ignoring unsupported media command: $command")
             return
         }
@@ -427,6 +427,7 @@ class NowPlayingListenerService : NotificationListenerService() {
     }
 
     private fun supportedCommands(actions: Long): List<String> = buildList {
+        add("stop")
         val playPause = android.media.session.PlaybackState.ACTION_PLAY_PAUSE
         if (actions and android.media.session.PlaybackState.ACTION_PLAY != 0L ||
             actions and playPause != 0L
@@ -434,7 +435,6 @@ class NowPlayingListenerService : NotificationListenerService() {
         if (actions and android.media.session.PlaybackState.ACTION_PAUSE != 0L ||
             actions and playPause != 0L
         ) add("pause")
-        if (actions and android.media.session.PlaybackState.ACTION_STOP != 0L) add("stop")
         if (actions and android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT != 0L) add("next")
         if (actions and android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L) add("previous")
         if (actions and android.media.session.PlaybackState.ACTION_SEEK_TO != 0L) add("seek")
