@@ -37,7 +37,7 @@ async def async_setup_entry(
 
 
 class QuickBarsNowPlayingMediaPlayer(MediaPlayerEntity):
-    """Report playback state without exposing transport controls."""
+    """Report playback state and expose transport controls."""
 
     _attr_name = "QuickBars Now Playing"
     _attr_unique_id = "quickbars_now_playing_media_player"
@@ -98,6 +98,8 @@ class QuickBarsNowPlayingMediaPlayer(MediaPlayerEntity):
         self._attr_supported_features = _features_for_commands(
             data.get("media_supported_commands")
         )
+        if state in {"playing", "paused", "buffering"}:
+            self._attr_supported_features |= MediaPlayerEntityFeature.STOP
         self._attr_app_id = _string_or_none(data.get("app_package"))
         self._attr_app_name = _string_or_none(data.get("app_name"))
         self._attr_media_content_id = _string_or_none(data.get("media_id"))
