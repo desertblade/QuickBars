@@ -40,9 +40,11 @@ The event data can contain:
 QuickBars prefers the session's poster or album artwork, then its display icon. If the app provides
 no readable image, QuickBars sends that app's launcher icon. Media artwork keeps its source
 dimensions and aspect ratio; QuickBars reduces JPEG quality as needed to fit within 2 MiB. Position
-is estimated from the session's last position update and playback speed. While playback is moving,
+is estimated from the session's last position update and playback speed. When no media session is
+active, QuickBars sends a stopped event with the last provider app's icon, or the QuickBars icon if
+there is no previous provider. While playback is moving,
 QuickBars emits a position update every 10 seconds; these timer events omit the artwork bytes. Fields
-Android does not provide are omitted. A stopped event can retain the last media fields and artwork.
+Android does not provide are omitted. A stopped event retains the last media metadata.
 
 ## Install the Home Assistant integration
 

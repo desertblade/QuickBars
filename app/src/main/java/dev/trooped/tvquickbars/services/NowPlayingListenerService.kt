@@ -126,15 +126,13 @@ class NowPlayingListenerService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
-        snapshotRevision++
+        val revision = ++snapshotRevision
         artworkJob?.cancel()
         artworkJob = null
         positionJob?.cancel()
         positionJob = null
         if (AppPrefs.isNowPlayingReportingEnabled(this)) {
-            val stopped = (latestSnapshot ?: MediaSnapshot(state = STATE_STOPPED))
-                .copy(state = STATE_STOPPED)
-            sendSnapshot(stopped)
+            sendStoppedSnapshot(revision)
         }
         removeSessionListener()
         connectionJob?.cancel()
@@ -229,11 +227,7 @@ class NowPlayingListenerService : NotificationListenerService() {
         }
 
         if (selected == null) {
-            artworkJob?.cancel()
-            artworkJob = null
-            val stopped = (latestSnapshot ?: MediaSnapshot(state = STATE_STOPPED))
-                .copy(state = STATE_STOPPED)
-            sendSnapshot(stopped)
+            sendStoppedSnapshot(revision)
             return
         }
 
@@ -338,6 +332,32 @@ class NowPlayingListenerService : NotificationListenerService() {
 
         return packageName?.let(::getProviderIcon)
             ?.let { encodeArtwork(it, isProviderIcon = true) }
+    }
+
+    private fun sendStoppedSnapshot(revision: Long) {
+        val previous = latestSnapshot ?: MediaSnapshot(state = STATE_STOPPED)
+        val defaultIconPackage = packageName
+        artworkJob?.cancel()
+        artworkJob = serviceScope.launch {
+            val appIcon = withContext(Dispatchers.IO) {
+                val iconPackage = previous.appPackage ?: defaultIconPackage
+                getProviderIcon(iconPackage)?.let { encodeArtwork(it, isProviderIcon = true) }
+                    ?: if (iconPackage != defaultIconPackage) {
+                        getProviderIcon(defaultIconPackage)
+                            ?.let { encodeArtwork(it, isProviderIcon = true) }
+                    } else {
+                        null
+                    }
+            }
+            if (revision == snapshotRevision) {
+                sendSnapshot(
+                    previous.copy(
+                        state = STATE_STOPPED,
+                        artwork = appIcon ?: previous.artwork
+                    )
+                )
+            }
+        }
     }
 
     private fun currentPositionMillis(
