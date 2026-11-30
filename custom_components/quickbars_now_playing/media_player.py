@@ -22,8 +22,8 @@ from homeassistant.util import dt as dt_util
 from .const import EVENT_TYPE
 
 _LOGGER = logging.getLogger(__name__)
-MAX_ENCODED_IMAGE_LENGTH = 600_000
-MAX_IMAGE_BYTES = 384 * 1024
+MAX_ENCODED_IMAGE_LENGTH = 2_800_000
+MAX_IMAGE_BYTES = 2 * 1024 * 1024
 
 
 async def async_setup_entry(

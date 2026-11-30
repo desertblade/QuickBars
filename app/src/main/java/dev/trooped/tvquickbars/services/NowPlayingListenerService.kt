@@ -313,9 +313,9 @@ class NowPlayingListenerService : NotificationListenerService() {
     private fun getArtwork(metadata: MediaMetadata?, packageName: String?): ArtworkPayload? {
         if (metadata != null) {
             val artworkUris = listOf(
-                MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI,
                 MediaMetadata.METADATA_KEY_ART_URI,
-                MediaMetadata.METADATA_KEY_ALBUM_ART_URI
+                MediaMetadata.METADATA_KEY_ALBUM_ART_URI,
+                MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI
             )
             artworkUris.forEach { key ->
                 val uri = metadata.getString(key).cleanOrNull() ?: return@forEach
@@ -325,9 +325,9 @@ class NowPlayingListenerService : NotificationListenerService() {
             }
 
             val bitmapKeys = listOf(
-                MediaMetadata.METADATA_KEY_DISPLAY_ICON,
                 MediaMetadata.METADATA_KEY_ART,
-                MediaMetadata.METADATA_KEY_ALBUM_ART
+                MediaMetadata.METADATA_KEY_ALBUM_ART,
+                MediaMetadata.METADATA_KEY_DISPLAY_ICON
             )
             bitmapKeys.forEach { key ->
                 runCatching { metadata.getBitmap(key) }.getOrNull()?.let { bitmap ->
@@ -378,11 +378,7 @@ class NowPlayingListenerService : NotificationListenerService() {
             boundsStream.use { input -> BitmapFactory.decodeStream(input, null, bounds) }
 
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-            var sampleSize = 1
-            while (maxOf(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > MAX_IMAGE_DIMENSION) {
-                sampleSize *= 2
-            }
-            val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val options = BitmapFactory.Options().apply { inSampleSize = 1 }
             contentResolver.openInputStream(uri)?.use { input ->
                 BitmapFactory.decodeStream(input, null, options)
             }
@@ -394,8 +390,8 @@ class NowPlayingListenerService : NotificationListenerService() {
     private fun getProviderIcon(packageName: String): Bitmap? = try {
         val drawable = packageManager.getApplicationIcon(packageName)
         Bitmap.createBitmap(
-            MAX_IMAGE_DIMENSION,
-            MAX_IMAGE_DIMENSION,
+            MAX_ICON_DIMENSION,
+            MAX_ICON_DIMENSION,
             Bitmap.Config.ARGB_8888
         ).also { bitmap ->
             drawable.setBounds(0, 0, bitmap.width, bitmap.height)
@@ -416,17 +412,16 @@ class NowPlayingListenerService : NotificationListenerService() {
             if (source == null) {
                 null
             } else {
-                var targetDimension = MAX_IMAGE_DIMENSION
                 var result: ArtworkPayload? = null
-                while (targetDimension >= MIN_IMAGE_DIMENSION && result == null) {
-                    val scaled = scaleToFit(source, targetDimension)
+                val qualityLevels = if (isProviderIcon) listOf(100) else ARTWORK_QUALITY_LEVELS
+                for (quality in qualityLevels) {
+                    if (result != null) break
                     val output = ByteArrayOutputStream()
                     val contentType = if (isProviderIcon) "image/png" else "image/jpeg"
                     val compressed = if (isProviderIcon) {
-                        scaled.compress(Bitmap.CompressFormat.PNG, 100, output)
+                        source.compress(Bitmap.CompressFormat.PNG, 100, output)
                     } else {
-                        val quality = if (targetDimension == MAX_IMAGE_DIMENSION) 82 else 72
-                        scaled.compress(Bitmap.CompressFormat.JPEG, quality, output)
+                        source.compress(Bitmap.CompressFormat.JPEG, quality, output)
                     }
 
                     val bytes = output.toByteArray()
@@ -439,8 +434,6 @@ class NowPlayingListenerService : NotificationListenerService() {
                             contentType = contentType,
                             hash = hash
                         )
-                    } else {
-                        targetDimension /= 2
                     }
                 }
                 result
@@ -448,15 +441,6 @@ class NowPlayingListenerService : NotificationListenerService() {
         } catch (_: Exception) {
             null
         }
-    }
-
-    private fun scaleToFit(bitmap: Bitmap, maxDimension: Int): Bitmap {
-        val longestSide = maxOf(bitmap.width, bitmap.height)
-        if (longestSide <= maxDimension) return bitmap
-        val scale = maxDimension.toFloat() / longestSide
-        val width = (bitmap.width * scale).toInt().coerceAtLeast(1)
-        val height = (bitmap.height * scale).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(bitmap, width, height, true)
     }
 
     private fun getApplicationLabel(packageName: String): String? = try {
@@ -562,9 +546,9 @@ class NowPlayingListenerService : NotificationListenerService() {
         private const val ACTION_REFRESH_MEDIA_SESSIONS =
             "dev.trooped.tvquickbars.action.REFRESH_MEDIA_SESSIONS"
         private const val STATE_STOPPED = "stopped"
-        private const val MAX_IMAGE_DIMENSION = 512
-        private const val MIN_IMAGE_DIMENSION = 128
-        private const val MAX_ARTWORK_BYTES = 384 * 1024
+        private const val MAX_ICON_DIMENSION = 512
+        private const val MAX_ARTWORK_BYTES = 2 * 1024 * 1024
+        private val ARTWORK_QUALITY_LEVELS = listOf(92, 84, 76, 68, 60, 52)
         private const val POSITION_UPDATE_INTERVAL_MS = 10_000L
         private const val METADATA_KEY_SERIES_TITLE = "android.media.metadata.SERIES_TITLE"
         private const val METADATA_KEY_SEASON_NUMBER = "android.media.metadata.SEASON_NUMBER"
