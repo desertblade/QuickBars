@@ -46,8 +46,10 @@ can retain the last media fields and artwork.
 
 ## Install the Home Assistant integration
 
-The event remains the source for automations and metadata. The QuickBars Now Playing integration
-exposes the latest image as an `image` entity; it does not create a `media_player`.
+The event remains available for detailed automations. The QuickBars Now Playing integration also
+creates a read-only `media_player` entity with the current playback state, title, artist, album,
+series details, duration, position, app name, and artwork. It does not provide playback controls.
+The separate image entity remains available for dashboard cards and automations.
 
 ### Install with HACS
 
@@ -68,7 +70,12 @@ Copy `custom_components/quickbars_now_playing` into your Home Assistant configur
 `custom_components` directory, restart Home Assistant, then add **QuickBars Now Playing** from
 **Settings → Devices & services → Add integration**.
 
-After setup, add a Picture Entity card for `image.quickbars_now_playing_artwork`.
+After setup, the entities are `media_player.quickbars_now_playing` and
+`image.quickbars_now_playing_artwork`. The media player exposes standard Home Assistant attributes
+such as `media_title`, `media_artist`, `media_duration`, and `media_position`, so automations can
+use `state_attr('media_player.quickbars_now_playing', 'media_title')`. The media player also shows
+QuickBars artwork in media cards. Use the separate image entity in a Picture Entity card when you
+want a simple image card.
 
 The image entity keeps the latest image in memory. If Home Assistant restarts while reporting is
 enabled, QuickBars sends the current session again after reconnecting. If you install the integration
