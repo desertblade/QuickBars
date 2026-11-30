@@ -33,4 +33,6 @@ interface HomeAssistantListener {
     fun onNotifyReceived(spec: NotificationSpec) {}
 
     fun onCameraRequest(req: CameraRequest) {}
+
+    fun onNowPlayingCommand(quickbarsId: String, command: String, positionSeconds: Double?) {}
 }

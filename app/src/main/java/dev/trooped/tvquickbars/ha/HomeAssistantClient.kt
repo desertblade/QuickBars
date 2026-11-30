@@ -13,6 +13,7 @@ import dev.trooped.tvquickbars.ha.ws.HaClientBridge
 import dev.trooped.tvquickbars.ha.ws.MessageRouter
 import dev.trooped.tvquickbars.ha.ws.handlers.QuickBarsNotifyHandler
 import dev.trooped.tvquickbars.ha.ws.handlers.QuickBarsOpenHandler
+import dev.trooped.tvquickbars.ha.ws.handlers.NowPlayingCommandHandler
 import dev.trooped.tvquickbars.ha.ws.handlers.StateChangedHandler
 import dev.trooped.tvquickbars.persistence.SavedEntitiesManager
 import dev.trooped.tvquickbars.utils.DemoModeManager
@@ -93,6 +94,7 @@ class HomeAssistantClient(
                 StateChangedHandler(),
                 QuickBarsOpenHandler(),
                 QuickBarsNotifyHandler(),
+                NowPlayingCommandHandler(),
             )
         )
     }
@@ -655,6 +657,13 @@ class HomeAssistantClient(
             put("event_type", "quickbars.notify")
         }
         webSocket.send(quickbarsNotifySub.toString())
+
+        val nowPlayingCommandSub = JSONObject().apply {
+            put("id", nextCommandId++)
+            put("type", "subscribe_events")
+            put("event_type", "quickbars_now_playing_command")
+        }
+        webSocket.send(nowPlayingCommandSub.toString())
     }
 
     /**

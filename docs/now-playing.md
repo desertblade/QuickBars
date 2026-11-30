@@ -33,7 +33,8 @@ The event data can contain:
 | `media_duration` | Duration in seconds, when supplied |
 | `media_position` | Estimated current position in seconds, when supplied |
 | `media_series_title`, `media_season`, `media_episode` | Series metadata, when supplied |
-| `media_artwork_base64` | Resized media artwork, or the provider app icon as fallback |
+| `media_supported_commands` | Playback commands supported by the active Android media session |
+| `media_artwork_base64` | Source-sized media artwork, or the provider app icon as fallback |
 | `media_artwork_content_type` | `image/jpeg` for media artwork, `image/png` for the app icon |
 | `media_artwork_hash` | SHA-256 digest so consumers can ignore unchanged artwork |
 
@@ -49,9 +50,10 @@ Android does not provide are omitted. A stopped event retains the last media met
 ## Install the Home Assistant integration
 
 The event remains available for detailed automations. The QuickBars Now Playing integration also
-creates a read-only `media_player` entity with the current playback state, title, artist, album,
-series details, duration, position, app name, and artwork. It does not provide playback controls.
-The separate image entity remains available for dashboard cards and automations.
+creates a `media_player` entity with the current playback state, title, artist, album, series
+details, duration, position, app name, and artwork. It offers the play, pause, stop, skip, and seek
+controls that the active Android media session reports it supports. The separate image entity
+remains available for dashboard cards and automations.
 
 ### Install with HACS
 
@@ -76,8 +78,10 @@ After setup, the entities are `media_player.quickbars_now_playing` and
 `image.quickbars_now_playing_artwork`. The media player exposes standard Home Assistant attributes
 such as `media_title`, `media_artist`, `media_duration`, and `media_position`, so automations can
 use `state_attr('media_player.quickbars_now_playing', 'media_title')`. The media player also shows
-QuickBars artwork in media cards. Use the separate image entity in a Picture Entity card when you
-want a simple image card.
+QuickBars artwork in media cards. Playback commands go from Home Assistant to QuickBars over its
+existing authenticated connection and then to Android's active media session. Supported controls
+vary by streaming app and can disappear when there is no controllable session. Use the separate
+image entity in a Picture Entity card when you want a simple image card.
 
 The image entity keeps the latest image in memory. If Home Assistant restarts while reporting is
 enabled, QuickBars sends the current session again after reconnecting. If you install the integration

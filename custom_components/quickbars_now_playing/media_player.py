@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
+import math
 from datetime import datetime
 from typing import Any
 
@@ -19,7 +20,7 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import EVENT_TYPE
+from .const import COMMAND_EVENT_TYPE, EVENT_TYPE
 
 _LOGGER = logging.getLogger(__name__)
 MAX_ENCODED_IMAGE_LENGTH = 2_800_000
@@ -50,6 +51,7 @@ class QuickBarsNowPlayingMediaPlayer(MediaPlayerEntity):
         self._image: bytes | None = None
         self._image_content_type: str | None = None
         self._attr_state = None
+        self._quickbars_id: str | None = None
         self._attr_app_id = None
         self._attr_app_name = None
         self._attr_media_content_id = None
@@ -92,6 +94,10 @@ class QuickBarsNowPlayingMediaPlayer(MediaPlayerEntity):
 
         self._has_received_event = True
         self._attr_state = states[state]
+        self._quickbars_id = _string_or_none(data.get("quickbars_id"))
+        self._attr_supported_features = _features_for_commands(
+            data.get("media_supported_commands")
+        )
         self._attr_app_id = _string_or_none(data.get("app_package"))
         self._attr_app_name = _string_or_none(data.get("app_name"))
         self._attr_media_content_id = _string_or_none(data.get("media_id"))
@@ -110,6 +116,46 @@ class QuickBarsNowPlayingMediaPlayer(MediaPlayerEntity):
 
         self._update_artwork(data)
         self.async_write_ha_state()
+
+    async def async_media_play(self) -> None:
+        """Ask QuickBars to resume the active Android media session."""
+        self._fire_command("play")
+
+    async def async_media_pause(self) -> None:
+        """Ask QuickBars to pause the active Android media session."""
+        self._fire_command("pause")
+
+    async def async_media_stop(self) -> None:
+        """Ask QuickBars to stop the active Android media session."""
+        self._fire_command("stop")
+
+    async def async_media_next_track(self) -> None:
+        """Ask QuickBars to skip to the next item."""
+        self._fire_command("next")
+
+    async def async_media_previous_track(self) -> None:
+        """Ask QuickBars to skip to the previous item."""
+        self._fire_command("previous")
+
+    async def async_media_seek(self, position: float) -> None:
+        """Ask QuickBars to seek to a media position in seconds."""
+        if not math.isfinite(position) or position < 0:
+            return
+        self._fire_command("seek", position=position)
+
+    def _fire_command(self, command: str, *, position: float | None = None) -> None:
+        """Send a command event targeted to the QuickBars TV reporting media."""
+        if self._quickbars_id is None:
+            _LOGGER.warning("Cannot send playback command before QuickBars identifies this TV")
+            return
+
+        data: dict[str, Any] = {
+            "quickbars_id": self._quickbars_id,
+            "command": command,
+        }
+        if position is not None:
+            data["position"] = position
+        self.hass.bus.async_fire(COMMAND_EVENT_TYPE, data)
 
     def _update_artwork(self, data: dict[str, Any]) -> None:
         """Store validated artwork when the event includes a new image."""
@@ -162,3 +208,23 @@ def _label_or_none(value: Any) -> str | None:
         return None
     label = str(value).strip()
     return label or None
+
+
+def _features_for_commands(commands: Any) -> MediaPlayerEntityFeature:
+    """Expose only controls supported by the active Android media session."""
+    if not isinstance(commands, list):
+        return MediaPlayerEntityFeature(0)
+
+    feature_map = {
+        "play": MediaPlayerEntityFeature.PLAY,
+        "pause": MediaPlayerEntityFeature.PAUSE,
+        "stop": MediaPlayerEntityFeature.STOP,
+        "next": MediaPlayerEntityFeature.NEXT_TRACK,
+        "previous": MediaPlayerEntityFeature.PREVIOUS_TRACK,
+        "seek": MediaPlayerEntityFeature.SEEK,
+    }
+    features = MediaPlayerEntityFeature(0)
+    for command in commands:
+        if isinstance(command, str):
+            features |= feature_map.get(command, MediaPlayerEntityFeature(0))
+    return features

@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.util.Log
 import dev.trooped.tvquickbars.camera.CameraRequest
+import dev.trooped.tvquickbars.data.AppIdProvider
 import dev.trooped.tvquickbars.ha.*
 import dev.trooped.tvquickbars.persistence.SecurePrefsManager
 import dev.trooped.tvquickbars.data.CategoryItem
@@ -13,6 +14,7 @@ import dev.trooped.tvquickbars.data.EntityItem
 import dev.trooped.tvquickbars.notification.NotificationSpec
 import dev.trooped.tvquickbars.persistence.SavedEntitiesManager
 import dev.trooped.tvquickbars.services.QuickBarService
+import dev.trooped.tvquickbars.services.NowPlayingListenerService
 import dev.trooped.tvquickbars.ui.EntityIconMapper
 import dev.trooped.tvquickbars.utils.EntityStateKeys
 import dev.trooped.tvquickbars.utils.EntityStateUtils
@@ -278,6 +280,16 @@ object BackgroundHaConnectionManager : HomeAssistantListener {
         if (cur != null) {
             HAStateStore.updateEntity(entityId, cur.copy(state = newState))
         }
+    }
+
+    override fun onNowPlayingCommand(
+        quickbarsId: String,
+        command: String,
+        positionSeconds: Double?
+    ) {
+        val context = client?.getContext()?.applicationContext ?: return
+        if (!quickbarsId.equals(AppIdProvider.get(context), ignoreCase = true)) return
+        NowPlayingListenerService.requestMediaCommand(context, command, positionSeconds)
     }
 
     override fun onQuickBarAliasTriggered(alias: String) {

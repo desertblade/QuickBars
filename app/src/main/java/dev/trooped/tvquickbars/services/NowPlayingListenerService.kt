@@ -22,6 +22,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import dev.trooped.tvquickbars.background.BackgroundHaConnectionManager
 import dev.trooped.tvquickbars.background.HAStateStore
+import dev.trooped.tvquickbars.data.AppIdProvider
 import dev.trooped.tvquickbars.ha.ConnectionState
 import dev.trooped.tvquickbars.persistence.AppPrefs
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +34,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
@@ -61,7 +63,10 @@ class NowPlayingListenerService : NotificationListenerService() {
 
     private val refreshReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == ACTION_REFRESH_MEDIA_SESSIONS) syncReportingState()
+            when (intent.action) {
+                ACTION_REFRESH_MEDIA_SESSIONS -> syncReportingState()
+                ACTION_CONTROL_MEDIA -> handleMediaCommand(intent)
+            }
         }
     }
 
@@ -70,7 +75,10 @@ class NowPlayingListenerService : NotificationListenerService() {
         ContextCompat.registerReceiver(
             this,
             refreshReceiver,
-            IntentFilter(ACTION_REFRESH_MEDIA_SESSIONS),
+            IntentFilter().apply {
+                addAction(ACTION_REFRESH_MEDIA_SESSIONS)
+                addAction(ACTION_CONTROL_MEDIA)
+            },
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         receiverRegistered = true
@@ -265,7 +273,8 @@ class NowPlayingListenerService : NotificationListenerService() {
                     seriesTitle = metadata?.getString(METADATA_KEY_SERIES_TITLE).cleanOrNull(),
                     season = metadata?.longValue(METADATA_KEY_SEASON_NUMBER),
                     episode = metadata?.longValue(METADATA_KEY_EPISODE_NUMBER),
-                    artwork = getArtwork(metadata, packageName)
+                    artwork = getArtwork(metadata, packageName),
+                    supportedCommands = supportedCommands(playbackState.actions)
                 )
             }
             if (revision == snapshotRevision) {
@@ -353,11 +362,82 @@ class NowPlayingListenerService : NotificationListenerService() {
                 sendSnapshot(
                     previous.copy(
                         state = STATE_STOPPED,
-                        artwork = appIcon ?: previous.artwork
+                        artwork = appIcon ?: previous.artwork,
+                        supportedCommands = emptyList()
                     )
                 )
             }
         }
+    }
+
+    private fun handleMediaCommand(intent: Intent) {
+        if (!AppPrefs.isNowPlayingReportingEnabled(this)) return
+
+        val command = intent.getStringExtra(EXTRA_MEDIA_COMMAND) ?: return
+        val preferredPackage = latestSnapshot?.appPackage
+        val controller = controllers.firstOrNull { it.packageName == preferredPackage }
+            ?: controllers.firstOrNull { candidate ->
+                val state = candidate.playbackState?.state
+                state in ACTIVE_PLAYBACK_STATES ||
+                    state == android.media.session.PlaybackState.STATE_PAUSED
+            }
+        if (controller == null) {
+            Log.w(TAG, "Ignoring media command without an active media session")
+            return
+        }
+
+        val playbackState = controller.playbackState
+        val actions = playbackState?.actions ?: 0L
+        val requiredAction = when (command) {
+            "play" -> android.media.session.PlaybackState.ACTION_PLAY or
+                android.media.session.PlaybackState.ACTION_PLAY_PAUSE
+            "pause" -> android.media.session.PlaybackState.ACTION_PAUSE or
+                android.media.session.PlaybackState.ACTION_PLAY_PAUSE
+            "stop" -> android.media.session.PlaybackState.ACTION_STOP
+            "next" -> android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT
+            "previous" -> android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS
+            "seek" -> android.media.session.PlaybackState.ACTION_SEEK_TO
+            else -> return
+        }
+        if (actions and requiredAction == 0L) {
+            Log.w(TAG, "Ignoring unsupported media command: $command")
+            return
+        }
+
+        runCatching {
+            val controls = controller.transportControls
+            when (command) {
+                "play" -> controls.play()
+                "pause" -> controls.pause()
+                "stop" -> controls.stop()
+                "next" -> controls.skipToNext()
+                "previous" -> controls.skipToPrevious()
+                "seek" -> {
+                    val positionSeconds = intent.getDoubleExtra(EXTRA_MEDIA_POSITION, Double.NaN)
+                    if (!positionSeconds.isFinite() || positionSeconds < 0) return
+                    val durationSeconds = latestSnapshot?.durationSeconds
+                    val boundedPosition = durationSeconds?.let { positionSeconds.coerceAtMost(it.toDouble()) }
+                        ?: positionSeconds
+                    controls.seekTo((boundedPosition * 1000).toLong())
+                }
+            }
+        }.onFailure { error ->
+            Log.w(TAG, "Unable to send media command: $command", error)
+        }
+    }
+
+    private fun supportedCommands(actions: Long): List<String> = buildList {
+        val playPause = android.media.session.PlaybackState.ACTION_PLAY_PAUSE
+        if (actions and android.media.session.PlaybackState.ACTION_PLAY != 0L ||
+            actions and playPause != 0L
+        ) add("play")
+        if (actions and android.media.session.PlaybackState.ACTION_PAUSE != 0L ||
+            actions and playPause != 0L
+        ) add("pause")
+        if (actions and android.media.session.PlaybackState.ACTION_STOP != 0L) add("stop")
+        if (actions and android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT != 0L) add("next")
+        if (actions and android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L) add("previous")
+        if (actions and android.media.session.PlaybackState.ACTION_SEEK_TO != 0L) add("seek")
     }
 
     private fun currentPositionMillis(
@@ -485,7 +565,9 @@ class NowPlayingListenerService : NotificationListenerService() {
         if (!force && snapshot == lastSentSnapshot) return
 
         val client = BackgroundHaConnectionManager.getClient() ?: return
-        if (client.fireEvent(EVENT_TYPE, snapshot.toEventData(includeArtwork))) {
+        val eventData = snapshot.toEventData(includeArtwork)
+            .put("quickbars_id", AppIdProvider.get(this))
+        if (client.fireEvent(EVENT_TYPE, eventData)) {
             lastSentSnapshot = snapshot
         }
     }
@@ -525,7 +607,8 @@ class NowPlayingListenerService : NotificationListenerService() {
         val seriesTitle: String? = null,
         val season: Long? = null,
         val episode: Long? = null,
-        val artwork: ArtworkPayload? = null
+        val artwork: ArtworkPayload? = null,
+        val supportedCommands: List<String> = emptyList()
     ) {
         fun toEventData(includeArtwork: Boolean = true): JSONObject = JSONObject().apply {
             put("state", state)
@@ -542,6 +625,7 @@ class NowPlayingListenerService : NotificationListenerService() {
             putOptional("media_series_title", seriesTitle)
             putOptional("media_season", season)
             putOptional("media_episode", episode)
+            put("media_supported_commands", JSONArray(supportedCommands))
             if (includeArtwork) {
                 putOptional("media_artwork_base64", artwork?.base64)
                 putOptional("media_artwork_content_type", artwork?.contentType)
@@ -565,6 +649,10 @@ class NowPlayingListenerService : NotificationListenerService() {
         private const val EVENT_TYPE = "quickbars_now_playing"
         private const val ACTION_REFRESH_MEDIA_SESSIONS =
             "dev.trooped.tvquickbars.action.REFRESH_MEDIA_SESSIONS"
+        private const val ACTION_CONTROL_MEDIA =
+            "dev.trooped.tvquickbars.action.CONTROL_MEDIA"
+        private const val EXTRA_MEDIA_COMMAND = "media_command"
+        private const val EXTRA_MEDIA_POSITION = "media_position_seconds"
         private const val STATE_STOPPED = "stopped"
         private const val MAX_ICON_DIMENSION = 512
         private const val MAX_ARTWORK_BYTES = 2 * 1024 * 1024
@@ -596,6 +684,14 @@ class NowPlayingListenerService : NotificationListenerService() {
             context.sendBroadcast(
                 Intent(ACTION_REFRESH_MEDIA_SESSIONS).setPackage(context.packageName)
             )
+        }
+
+        fun requestMediaCommand(context: Context, command: String, positionSeconds: Double? = null) {
+            val intent = Intent(ACTION_CONTROL_MEDIA)
+                .setPackage(context.packageName)
+                .putExtra(EXTRA_MEDIA_COMMAND, command)
+            positionSeconds?.let { intent.putExtra(EXTRA_MEDIA_POSITION, it) }
+            context.sendBroadcast(intent)
         }
     }
 }
